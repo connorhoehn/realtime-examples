@@ -67,14 +67,16 @@ interface RateLimiterOptions {
      */
     redisClient?: any;
     /**
-     * Resolved value of `WSG_CLUSTER_SIZE` (see cluster-bootstrap). When 1
-     * (the production default today), the limiter stays in-memory because
-     * there's no cross-node aggregation problem to solve. The Redis path
-     * only engages at N >= 2, matching audit finding #16's scope. Defaults
-     * to 1 when omitted.
+     * How many gateway processes share the Redis (the fleet size, not the
+     * in-process node count). A function is asked on every check, because
+     * peers come and go. At 1 the limiter stays in-memory: there is nothing
+     * to aggregate. The Redis path engages at N >= 2. Defaults to 1.
      */
-    clusterSize?: number;
+    clusterSize?: number | (() => number);
 }
+
+/** How long a failed Redis call keeps the limiter on its in-memory buckets. */
+const REDIS_DEGRADED_RETRY_MS = 30_000;
 
 /**
  * Atomic token-bucket Lua script. Runs inside a single Redis EVAL call so
@@ -179,7 +181,7 @@ return { allowed, remaining, count }
  *
  * The legacy in-memory `Map<userId, bucket>` is per-node. Under N nodes,
  * a documented 60-rps per-user cap becomes 60×N rps — audit finding #16.
- * When the limiter is constructed with `redisClient` AND `clusterSize >= 2`,
+ * When the limiter is constructed with `redisClient` AND the fleet size is >= 2,
  * per-user and per-client buckets are stored in Redis under
  * `ratelimit:user:<userId>:<msgType>` / `ratelimit:client:<clientId>:<msgType>`
  * and consulted via an atomic Lua script (TOKEN_BUCKET_LUA) so the
@@ -220,8 +222,9 @@ class RateLimiter {
 
     // PR-W2.5 — Redis-backed cross-node aggregation. See class docstring.
     private redisClient: any | null;
-    private clusterSize: number;
+    private clusterSize: () => number;
     private _redisDegraded: boolean = false;
+    private _redisRetryAt = 0;
 
     constructor(logger: any, options: RateLimiterOptions = {}) {
         this.logger = logger;
@@ -245,20 +248,21 @@ class RateLimiter {
         // PR-W2.5 wiring. Both must be present to enable the cross-node
         // Redis path; either being absent activates the N=1 fast path.
         this.redisClient = options.redisClient || null;
-        this.clusterSize = Number.isFinite(options.clusterSize as number)
-            && (options.clusterSize as number) >= 1
-                ? Math.floor(options.clusterSize as number)
-                : 1;
+        const size = options.clusterSize;
+        const fixed = Number.isFinite(size as number) && (size as number) >= 1 ? Math.floor(size as number) : 1;
+        this.clusterSize = typeof size === 'function' ? size : () => fixed;
     }
 
     /**
      * Whether this limiter is currently using the Redis-backed cross-node
      * path. False when N=1, when no redisClient was provided, or when the
-     * limiter is in the post-outage degraded mode. Exposed for tests and
+     * limiter is in the post-failure degraded mode, which ends by itself
+     * after REDIS_DEGRADED_RETRY_MS. Exposed for tests and
      * for operator-facing health dashboards.
      */
     isRedisBacked(): boolean {
-        return this.redisClient !== null && this.clusterSize >= 2 && !this._redisDegraded;
+        if (this._redisDegraded && Date.now() >= this._redisRetryAt) this._redisDegraded = false;
+        return this.redisClient !== null && this.clusterSize() >= 2 && !this._redisDegraded;
     }
 
     /**
@@ -293,12 +297,12 @@ class RateLimiter {
             return this._checkLimitRedis(clientId, messageType, context, now)
                 .catch((err: any) => {
                     // Don't lock up the request path on a Redis blip — drop
-                    // to in-memory + warn. _redisDegraded is sticky for this
-                    // process; subsequent calls skip the Redis attempt
-                    // entirely until the next reconnect/restart. Operators
+                    // to in-memory + warn. Subsequent calls skip the Redis
+                    // attempt until REDIS_DEGRADED_RETRY_MS has passed. Operators
                     // can monitor the warn log + isRedisBacked() for ops
                     // alerts.
                     this._redisDegraded = true;
+                    this._redisRetryAt = Date.now() + REDIS_DEGRADED_RETRY_MS;
                     if (this.logger && typeof this.logger.warn === 'function') {
                         this.logger.warn(
                             'RateLimiter Redis path failed, falling back to in-memory',

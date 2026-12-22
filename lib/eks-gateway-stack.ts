@@ -91,7 +91,7 @@ export class EksGatewayStack extends Stack {
           env: {
             NODE_ENV: 'production',
             LOG_LEVEL: 'info',
-            ENABLED_SERVICES: 'chat,presence,cursor,reaction,crdt',
+            ENABLED_SERVICES: 'chat,presence,cursor,reaction,crdt,subscribe',
             // Phase 59-lite: presence shadow-writes (stickiness removed).
             WSG_PRESENCE_REGISTRY_ENABLED: 'true',
             SKIP_AUTH: 'false',

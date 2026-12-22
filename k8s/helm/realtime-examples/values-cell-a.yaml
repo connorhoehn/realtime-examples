@@ -2,9 +2,7 @@
 # Cell A — example cell overlay (cell-architecture Phase 1, 2026-06-13)
 # =============================================================================
 # A "cell" is ONE full shape-2 deployment owning a shard of orgs, with its own
-# release-scoped redis + dynamodb (the bulkhead — cells share nothing). See
-# .agent/CELL-ARCHITECTURE-DESIGN-2026-06-13.md (Phase 1 + "a cell = one
-# shape-2 deployment").
+# release-scoped redis + dynamodb (the bulkhead — cells share nothing).
 #
 # This overlay STACKS ON TOP OF the proven cell internals:
 #   values.yaml            (base)  -> values-eks-shape2.yaml (cell internals)

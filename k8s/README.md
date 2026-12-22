@@ -54,6 +54,9 @@ tilt up -- --values k8s/helm/realtime-examples/values-multi-replica.yaml
 ## Manual Helm Commands
 
 ```bash
+# Once: your own copy of the values
+cp k8s/helm/realtime-examples/values-local.yaml.example k8s/helm/realtime-examples/values-local.yaml
+
 # Install
 helm install wsg k8s/helm/realtime-examples -f k8s/helm/realtime-examples/values-local.yaml
 

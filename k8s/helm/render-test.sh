@@ -19,4 +19,16 @@ for f in values-eks-*.yaml; do
   fi
   echo "ok   $f"
 done
+# Shutdown timing: configurable, 0 omits the preStop sleep, and the default
+# grace period covers the sleep plus the server's 30 s shutdown budget.
+gateway() { helm template r . -s templates/deployment-gateway.yaml "$@"; }
+out="$(gateway)"
+if ! grep -q 'terminationGracePeriodSeconds: 45' <<<"$out" || ! grep -q 'preStop' <<<"$out"; then
+  echo "FAIL shutdown timing: default is not a 10 s sleep in a 45 s grace period"; fail=1
+fi
+out="$(gateway --set gateway.preStopSleepSeconds=0 --set gateway.terminationGracePeriodSeconds=120)"
+if ! grep -q 'terminationGracePeriodSeconds: 120' <<<"$out" || grep -q 'preStop' <<<"$out"; then
+  echo "FAIL shutdown timing: values are not applied"; fail=1
+fi
+echo "ok   shutdown timing"
 exit $fail

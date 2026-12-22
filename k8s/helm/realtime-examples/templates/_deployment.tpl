@@ -16,7 +16,8 @@ Expected dict keys:
                 readinessTimeoutSeconds (default 3), startupTimeoutSeconds
                 (default readinessTimeoutSeconds), startupFailureThreshold (default 30) }
                 (optional; omitted if nil)
-  terminationGracePeriodSeconds - optional int (default 30)
+  terminationGracePeriodSeconds - optional int (default: the preStop sleep + 35, so a
+               process with a 30 s shutdown budget finishes after the sleep)
   preStopSleepSeconds - optional int (default 10; set to 0 to omit lifecycle)
   extraPorts - optional list of additional containerPort entries (raw). In k8s
                a containerPort is purely informational (it does NOT gate which
@@ -35,8 +36,11 @@ Expected dict keys:
 {{- define "realtime-examples.deployment" -}}
 {{- $root := .root -}}
 {{- $portName := default "http" .portName -}}
-{{- $grace := default 30 .terminationGracePeriodSeconds -}}
-{{- $preStop := default 10 .preStopSleepSeconds -}}
+{{- /* `default` would turn an explicit 0 into the default. */ -}}
+{{- $preStop := 10 -}}
+{{- if not (kindIs "invalid" .preStopSleepSeconds) -}}{{- $preStop = int .preStopSleepSeconds -}}{{- end -}}
+{{- $grace := add $preStop 35 -}}
+{{- if not (kindIs "invalid" .terminationGracePeriodSeconds) -}}{{- $grace = int .terminationGracePeriodSeconds -}}{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:

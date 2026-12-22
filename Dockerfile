@@ -54,22 +54,9 @@ ARG FRONTEND_STAGE=frontend-none
 
 # Stage 1: Build the REAL frontend bundle (Vite → dist/).
 #
-# For months this stage shipped a placeholder index.html because the build
-# broke two ways. BOTH root causes were fixed upstream on 2026-06-10 by
-# publishing the sibling libraries to GitHub Packages (npm.pkg.github.com)
-# WITH a compiled dist/ tree. This stage now produces the production SPA.
-#
-# Historical breakages and how they're resolved:
-#   1. `@connorhoehn/ui-components` + `@connorhoehn/realtime-modules`
-#      github: *tags* didn't commit a dist/ tree.
-#        - realtime-modules is now a registry pin (`0.15.0`) in
-#          frontend/package.json — its npm.pkg.github.com tarball ships
-#          dist/, resolved via the @connorhoehn scope mapping below + a
-#          secret-mounted auth token (no node-gyp, no native rebuild).
-#        - ui-components stays on its `github:#<sha>` pin, but that SHA
-#          (2.37.0) DOES commit dist/, so `npm pack`/install lands compiled
-#          output. The private repo is fetched via SSH agent forwarding
-#          (`--mount=type=ssh`), same as the server stages.
+# How the sibling libraries reach this stage:
+#   1. `@connorhoehn/ui-components` + `@connorhoehn/realtime-modules` are the
+#      tarballs in frontend/vendor/, compiled dist/ included.
 #   2. `frontend/package-lock.json` carries `file:../../live-video-streaming/
 #      packages/lvs-{client,react}` refs to sibling repos that sit ABOVE the
 #      Docker build context. Those pins MUST stay in the working tree for the
@@ -118,8 +105,8 @@ COPY schemas/ ./schemas/
 # Frontend source. .dockerignore keeps node_modules/dist/test-results out.
 COPY frontend/ ./frontend/
 WORKDIR /build/frontend
-# Scope mapping: route @connorhoehn/* registry deps (realtime-modules, the
-# rewritten lvs-* pins) to GitHub Packages. The auth token is injected from
+# Scope mapping: route the @connorhoehn/* registry deps (the rewritten lvs-*
+# pins) to GitHub Packages. The auth token is injected from
 # the secret-mounted npmrc into a build-only npmrc at install time (below)
 # — it is never written to a persisted layer.
 RUN printf '%s\n' '@connorhoehn:registry=https://npm.pkg.github.com' > .npmrc

@@ -54,7 +54,7 @@ chat/presence/reactions do not.
 | `PORT` | `8080` | HTTP + WS listen port |
 | `REDIS_ENDPOINT` | `redis` | Redis host |
 | `REDIS_PORT` | `6379` | Redis port |
-| `ENABLED_SERVICES` | `chat,presence,cursor,reaction,crdt` | Comma-separated feature toggles |
+| `ENABLED_SERVICES` | `chat,presence,cursor,reaction,crdt,subscribe` | Comma-separated feature toggles |
 | `COGNITO_REGION` | — | AWS Cognito region (required for JWT auth) |
 | `COGNITO_USER_POOL_ID` | — | Cognito user pool ID |
 | `COGNITO_CLIENT_ID` | — | App client id(s) an ID token must be minted for (`aud`); required unless `SKIP_AUTH=true` |

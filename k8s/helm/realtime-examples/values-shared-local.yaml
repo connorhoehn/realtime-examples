@@ -1,4 +1,4 @@
-# Shared-local-services mode override (see .planning/SHARED-SERVICES-MIGRATION.md).
+# Shared-local-services mode override.
 # Gateway consumes the operator-managed agent-hub stack on the host
 # instead of deploying its own redis + dynamodb pods.
 #

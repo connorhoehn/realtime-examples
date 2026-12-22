@@ -99,7 +99,7 @@ class SessionService {
    * @param {string} sessionToken - Session token to restore
    * @returns {Promise<object|null>} Session data or null if expired/not found
    */
-  async restoreSession(sessionToken: string): Promise<any> {
+  async restoreSession(sessionToken: string, { renew = true }: { renew?: boolean } = {}): Promise<any> {
     return withSpan(
       'session.restoreSession',
       {
@@ -140,6 +140,8 @@ class SessionService {
                   recordSessionRestoreOutcome('expired');
                   return null;
                 }
+                // A session in use does not expire under its user.
+                if (renew) await this._renew(key, session);
                 // Sync to local cache
                 this.localSessionStore.set(key, session);
                 this.logger.debug('Session restored from Redis', { sessionToken });
@@ -201,7 +203,7 @@ class SessionService {
       },
       async (span) => {
         const key = `session:${sessionToken}`;
-        const session = await this.restoreSession(sessionToken);
+        const session = await this.restoreSession(sessionToken, { renew: false });
         if (!session) {
           this.logger.debug('Cannot update subscriptions for non-existent session', { sessionToken });
           span.setAttribute('session.outcome', 'not-found');
@@ -209,6 +211,8 @@ class SessionService {
         }
 
         session.subscriptions = subscriptions;
+        // The write renews the Redis TTL; the session's own expiry goes with it.
+        session.expiresAt = Date.now() + (this.sessionTTL * 1000);
         const value = JSON.stringify(session);
 
         this.localSessionStore.set(key, session);
@@ -236,6 +240,8 @@ class SessionService {
       async (span) => {
         const key = `session:${sessionToken}`;
         const hadLocal = this.localSessionStore.delete(key);
+        // A write queued while Redis was down must not bring it back.
+        this.degradedWriteQueue = this.degradedWriteQueue.filter((op) => op.key !== key);
         let redisOk = false;
         if (this.isRedisAvailable()) {
           try {
@@ -253,6 +259,21 @@ class SessionService {
       },
       { tracerName: 'gateway' },
     );
+  }
+
+  /**
+   * Move a session's expiry on. Written only if the key still exists (XX), so
+   * a session destroyed meanwhile stays destroyed. Best-effort.
+   * @private
+   */
+  async _renew(key: string, session: any): Promise<void> {
+    if (typeof this.redis.set !== 'function') return;
+    session.expiresAt = Date.now() + (this.sessionTTL * 1000);
+    try {
+      await this.redis.set(key, JSON.stringify(session), { XX: true, EX: this.sessionTTL });
+    } catch (err) {
+      this.logger.debug('Session renewal failed; the previous expiry stands');
+    }
   }
 
   /**

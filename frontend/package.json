@@ -19,8 +19,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
-    "test:integration": "playwright test --config=playwright.integration.config.ts",
-    "token": "bash ../scripts/refresh-dev-token.sh"
+    "test:integration": "playwright test --config=playwright.integration.config.ts"
   },
   "dependencies": {
     "@connorhoehn/lvs-client": "file:../../live-video-streaming/packages/lvs-client",

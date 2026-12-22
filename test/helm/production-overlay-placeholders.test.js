@@ -81,3 +81,10 @@ maybe('production overlays carry placeholders that fail loudly', () => {
         expect(renderConfigMap(['values.yaml', 'values-tilt-dev.yaml'])).not.toMatch(/REPLACE_ME/);
     });
 });
+
+maybe('generic channel subscribe', () => {
+    test.each(Object.entries(OVERLAYS))('%s leaves the subscribe service on', (_name, files) => {
+        const services = /ENABLED_SERVICES: "?([^"\n]+)"?/.exec(renderConfigMap(files))[1].split(',');
+        expect(services).toContain('subscribe');
+    });
+});

@@ -35,6 +35,34 @@ const { PeriodicSweep } = require('distributed-core') as {
 };
 
 /**
+ * Per-client keys are written by whichever node a client (re)connects to, so
+ * a node dropping an old socket must not delete what a newer holder wrote.
+ * Check and delete are one step: a resume can land between two commands.
+ */
+const RELEASE_CLIENT_LUA = [
+  "local holder = redis.call('GET', KEYS[1])",
+  'if holder and holder ~= ARGV[1] then return 0 end',
+  "redis.call('DEL', unpack(KEYS))",
+  'return 1',
+].join('\n');
+const RELEASE_USER_CLIENT_LUA = [
+  "local holder = redis.call('HGET', KEYS[1], ARGV[1])",
+  'if holder and holder ~= ARGV[2] then return 0 end',
+  "return redis.call('HDEL', KEYS[1], ARGV[1])",
+].join('\n');
+
+/** The user of a stored client metadata hash (`userContext` is JSON). */
+function userIdOfMetadata(metadata: Record<string, string> | null): string | null {
+  if (!metadata) return null;
+  try {
+    const userId = JSON.parse(metadata.userContext ?? 'null')?.userId;
+    return typeof userId === 'string' && userId.length > 0 ? userId : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Manages node registration, client mapping, and message routing in a distributed WebSocket system
  */
 class NodeManager {
@@ -588,6 +616,14 @@ class NodeManager {
   }
 
   /**
+   * Gateway processes known to share this Redis, this one included: peers
+   * whose heartbeat was alive at the last heartbeat tick. 1 without Redis.
+   */
+  liveNodeCount(): number {
+    return 1 + (this._liveHeartbeatPeers || 0);
+  }
+
+  /**
    * Best-effort: read the cluster member count and surface it via the
    * shadow prom gauge. EKS finding #7: only LIVE nodes (heartbeat key
    * present) are counted — crash-exited nodes leak `websocket:nodes`
@@ -660,11 +696,11 @@ class NodeManager {
   }
 
   /**
-   * Remove a dead node from `websocket:nodes` and delete ONLY the keys
-   * namespaced to that nodeId (info/clients/channels/heartbeat — the same
-   * set graceful shutdown deletes for self). Channel mappings and client
-   * keys are NOT touched here: they are owned by other cleanup paths
-   * (handleCrossNodeDeparted, sweepers) and are not nodeId-namespaced.
+   * Remove a dead node from `websocket:nodes`, delete the keys namespaced to
+   * that nodeId (info/clients/channels/heartbeat — the same set graceful
+   * shutdown deletes for self), take it out of the node set of every channel
+   * it served, and release the keys of clients it still holds. A client that
+   * has since resumed on another node keeps its keys.
    */
   async _reapDeadNode(nodeId: string): Promise<void> {
     if (!this.redis || !nodeId || nodeId === this.nodeId) return;
@@ -678,15 +714,22 @@ class NodeManager {
         const clients: string[] = await this.redis.sMembers(this.keys.nodeClients(nodeId));
         for (const clientId of clients) {
           const metadata: Record<string, string> | null = await this.redis.hGetAll(`websocket:client:${clientId}:metadata`).catch(() => null);
-          const userId = metadata?.userId;
-          if (userId) await this.redis.sRem(this.keys.userClients(userId), clientId);
-          await this.redis.del(this.keys.clientNode(clientId));
-          await this.redis.del(`websocket:client:${clientId}:metadata`);
-          await this.redis.del(`websocket:client:${clientId}:channels`);
-          reapedClients += 1;
+          const userId = userIdOfMetadata(metadata);
+          if (userId) await this._releaseUserClient(userId, clientId, nodeId);
+          if (await this._releaseClientKeys(clientId, nodeId, true)) reapedClients += 1;
         }
       } catch (clientError: any) {
         this.logger.debug?.('Ghost-node client reap incomplete', { nodeId, errorMessage: clientError && clientError.message });
+      }
+      // Before `nodeChannels` goes: it is the only list of the channel sets
+      // that still name the dead node.
+      try {
+        for (const channel of (await this.redis.sMembers(this.keys.nodeChannels(nodeId))) ?? []) {
+          await this.redis.sRem(this.keys.channelNodes(channel), nodeId);
+          this.invalidateChannelNodesCache(channel);
+        }
+      } catch (channelError: any) {
+        this.logger.debug?.('Ghost-node channel reap incomplete', { nodeId, errorMessage: channelError && channelError.message });
       }
       await this.redis.sRem(this.keys.nodes, nodeId);
       await this.redis.del(this.keys.nodeInfo(nodeId));
@@ -802,27 +845,67 @@ class NodeManager {
   }
 
   /**
-   * Unregister a client connection from this node
+   * Unregister a client connection from this node.
+   *
+   * A resume may have moved the clientId to another node while this one still
+   * held the old socket. The per-client keys are deleted only when they do not
+   * name another node; returns false when another node holds the client.
    */
-  async unregisterClient(clientId: string): Promise<void> {
+  async unregisterClient(clientId: string): Promise<boolean> {
     this.localClients.delete(clientId);
     this.localUserOf.delete(clientId);
-    if (!this.redis) return;
+    if (!this.redis) return true;
 
     try {
-      // Remove client-to-node mapping
-      await this.redis.del(this.keys.clientNode(clientId));
-
-      // Remove client from this node's client set
+      const released = await this._releaseClientKeys(clientId, this.nodeId);
       await this.redis.sRem(this.keys.nodeClients(this.nodeId), clientId);
-
-      // Clean up client metadata
-      await this.redis.del(`websocket:client:${clientId}:metadata`);
-
-      this.logger.debug('Client unregistered from node', { clientId, nodeId: this.nodeId });
+      this.logger.debug('Client unregistered from node', { clientId, nodeId: this.nodeId, released });
+      return released;
     } catch (error: any) {
       this.logger.error('Failed to unregister client', { clientId, errorMessage: error && error.message });
+      return true;
     }
+  }
+
+  /**
+   * Whether the shared registry says another node holds this client now.
+   * False without Redis, on a missing key and on a read error, so a Redis
+   * problem never leaves a real disconnect without its teardown.
+   */
+  async isClientHeldElsewhere(clientId: string): Promise<boolean> {
+    if (!this.redis || typeof this.redis.get !== 'function') return false;
+    try {
+      const holder = await this.redis.get(this.keys.clientNode(clientId));
+      return typeof holder === 'string' && holder.length > 0 && holder !== this.nodeId;
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  /** Delete a client's shared keys unless they name a node other than `nodeId`. */
+  private async _releaseClientKeys(clientId: string, nodeId: string, withChannels = false): Promise<boolean> {
+    const keys = [this.keys.clientNode(clientId), `websocket:client:${clientId}:metadata`];
+    if (withChannels) keys.push(`websocket:client:${clientId}:channels`);
+    if (typeof this.redis.eval === 'function') {
+      return Number(await this.redis.eval(RELEASE_CLIENT_LUA, { keys, arguments: [nodeId] })) === 1;
+    }
+    // Only in-memory stand-ins have no scripting, and those are one process.
+    const holder = typeof this.redis.get === 'function' ? await this.redis.get(keys[0]) : null;
+    if (typeof holder === 'string' && holder !== nodeId) return false;
+    for (const key of keys) await this.redis.del(key);
+    return true;
+  }
+
+  /** Remove a user→client entry unless it names a node other than `nodeId`. */
+  private async _releaseUserClient(userId: string, clientId: string, nodeId: string): Promise<void> {
+    const key = this.keys.userClients(userId);
+    if (typeof this.redis.eval === 'function') {
+      await this.redis.eval(RELEASE_USER_CLIENT_LUA, { keys: [key], arguments: [clientId, nodeId] });
+      return;
+    }
+    const holder = typeof this.redis.hGet === 'function' ? await this.redis.hGet(key, clientId) : null;
+    if (typeof holder === 'string' && holder !== nodeId) return;
+    await this.redis.hDel(key, clientId);
   }
 
   /**
@@ -858,7 +941,8 @@ class NodeManager {
    * Cross-node userId → clientId index — remove side.
    *
    * Removes `clientId` from the per-user hash. Called on disconnect.
-   * Safe to call when the entry no longer exists (HDEL returns 0).
+   * Safe to call when the entry no longer exists, and leaves an entry that
+   * names another node (the client resumed there).
    */
   async removeUserClient(userId: string, clientId: string): Promise<void> {
     if (!this.redis) return;
@@ -866,7 +950,7 @@ class NodeManager {
     if (typeof clientId !== 'string' || clientId.length === 0) return;
     if (this.localUserOf.get(clientId) === userId) this.localUserOf.delete(clientId);
     try {
-      await this.redis.hDel(this.keys.userClients(userId), clientId);
+      await this._releaseUserClient(userId, clientId, this.nodeId);
       this.logger.debug('Removed user→client mapping', { userId, clientId, nodeId: this.nodeId });
     } catch (error: any) {
       this.logger.error('Failed to remove user→client mapping', {
@@ -933,7 +1017,7 @@ class NodeManager {
           if (!(await isNodeAlive(nodeId))) {
             // Ghost entry from a dead pod — reap, don't return.
             try {
-              await this.redis.hDel(this.keys.userClients(userId), clientId);
+              await this._releaseUserClient(userId, clientId, nodeId);
               this.logger.info('Reaped ghost user→client entry (owning node dead)', {
                 userId, clientId, nodeId,
               });
@@ -984,9 +1068,15 @@ class NodeManager {
   }
 
   /**
-   * Unsubscribe a client from a channel.
+   * Unsubscribe a client from a channel. `keepClientRecord` leaves the
+   * client's own shared channel set alone: it belongs to the node the client
+   * resumed on, and only this node's membership goes.
    */
-  async unsubscribeClientFromChannel(clientId: string, channel: string): Promise<void> {
+  async unsubscribeClientFromChannel(
+    clientId: string,
+    channel: string,
+    opts: { keepClientRecord?: boolean } = {},
+  ): Promise<void> {
     // Update local reverse index regardless of Redis availability
     const clientsInChannel = this.channelToClients.get(channel);
     if (clientsInChannel) {
@@ -1004,11 +1094,11 @@ class NodeManager {
       if (!hasChannelClients) {
         // No local clients left for this channel — batch all Redis cleanup into a pipeline
         const pipeline = this.redis.multi();
-        pipeline.sRem(`websocket:client:${clientId}:channels`, channel);
+        if (!opts.keepClientRecord) pipeline.sRem(`websocket:client:${clientId}:channels`, channel);
         pipeline.sRem(this.keys.channelNodes(channel), this.nodeId);
         pipeline.sRem(this.keys.nodeChannels(this.nodeId), channel);
         await pipeline.exec();
-      } else {
+      } else if (!opts.keepClientRecord) {
         // Other local clients still use this channel — only remove the client's subscription
         await this.redis.sRem(`websocket:client:${clientId}:channels`, channel);
       }
@@ -1207,6 +1297,8 @@ class NodeManager {
 
         // Clean up all client mappings
         for (const clientId of clients) {
+          const userId = this.localUserOf.get(clientId);
+          if (userId) await this.removeUserClient(userId, clientId);
           await this.unregisterClient(clientId);
         }
 

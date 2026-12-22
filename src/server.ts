@@ -117,7 +117,9 @@ import { callReactionRecorded, reactionSender } from './call/call-reaction';
 // @connorhoehn/realtime-modules/server. Gateway retains the concrete
 // DDB + Redis adapters and the authz hook.
 import { CRDTService } from '@connorhoehn/realtime-modules/server';
-import { isOwnershipRoutingEnabled } from './cluster/cluster-bootstrap';
+import { isOwnershipRoutingEnabled, resolveFleetSize } from './cluster/cluster-bootstrap';
+import { movedAwayHandler } from './core/moved-client';
+import { setChannelTenantStore, preauthorizeTenantChannels, tenantChannelsOf } from './middleware/channel-tenant-store';
 import { snapshotOwnerIsLocal } from './realtime-fanout/crdt/adapters/OwnershipGatedSnapshotStore';
 import {
     DdbSnapshotStore,
@@ -630,14 +632,12 @@ class DistributedWebSocketServer {
         );
 
         // Initialize message router with session service.
-        // audit #15: pass WSG_CLUSTER_SIZE so getNextSequenceAsync() flips to
-        // the Redis `INCR channel:seq:<channel>` cluster-wide monotonic
-        // path at N>=2. At N=1 (the default and current dev/staging mode)
-        // the in-memory fast path stays verbatim.
-        const _clusterSizeRaw = Number(process.env.WSG_CLUSTER_SIZE);
-        const _routerClusterSize = Number.isFinite(_clusterSizeRaw) && _clusterSizeRaw >= 1
-            ? Math.floor(_clusterSizeRaw)
-            : 1;
+        // audit #15: channel sequences and rate limits are shared through
+        // Redis (`INCR channel:seq:<channel>`) at N>=2 gateway processes. WSG_CLUSTER_SIZE counts the nodes
+        // inside this process and is 1 on every pod of a fleet, so the fleet
+        // size (WSG_EXPECTED_CLUSTER_SIZE) counts as well; the router also
+        // counts peers it sees alive. One process keeps the in-memory path.
+        const _routerClusterSize = resolveFleetSize();
         this.messageRouter = new MessageRouter(
             this.nodeManager,
             this.redisPublisher,
@@ -647,6 +647,9 @@ class DistributedWebSocketServer {
             this.pubSub,
             { clusterSize: _routerClusterSize },
         );
+
+        // Rooms and DMs have one tenant across all nodes and restarts.
+        setChannelTenantStore(this.redisPublisher, this.logger);
 
         // Set messageRouter reference in session service for Redis health check
         this.sessionService.messageRouter = this.messageRouter;
@@ -3593,6 +3596,10 @@ class DistributedWebSocketServer {
                 // log line, not on the inner Redis / peer / handler logs.
                 // Span name embeds service.action so per-verb traces (call.invite,
                 // chat.send …) are distinguishable in the trace UI.
+                // The channel gate is synchronous; look the tenant of a room
+                // or DM up in the shared store before anything asks it.
+                const tenantChannels = tenantChannelsOf(service, data);
+                if (tenantChannels.length > 0) await preauthorizeTenantChannels(documentContext, tenantChannels);
                 await runWithRequestContext(
                     { correlationId, startedAt: Date.now(), metadata: new Map() },
                     () => withSpan(
@@ -3676,8 +3683,17 @@ class DistributedWebSocketServer {
             'ws.client.disconnect',
             { 'ws.client_id': clientId },
             async () => {
+                // Resumed on another node while this one still held the old
+                // socket: the person has not left, so nothing shared may end.
+                const movedAway = await this.messageRouter.isClientHeldElsewhere(clientId);
+                if (movedAway) {
+                    this.messageRouter.markClientMovedAway(clientId);
+                    this.logger.info('Client resumed on another node; dropping local state only', { clientId });
+                }
                 for (const [serviceName, service] of this.services) {
-                    const handler = service.handleDisconnect || service.onClientDisconnect;
+                    const handler = movedAway
+                        ? movedAwayHandler(serviceName, service)
+                        : service.handleDisconnect || service.onClientDisconnect;
                     if (handler) {
                         try {
                             await handler.call(service, clientId);
@@ -5569,8 +5585,8 @@ const server = new DistributedWebSocketServer();
 //   services (registered service shutdown hooks)
 //   control-plane
 //   pubsub
-//   redis-publisher → redis-subscriber
 //   node-manager
+//   redis-publisher → redis-subscriber
 //   event-catalog (run last → registered first)
 // ---------------------------------------------------------------------------
 const shutdownManager = createShutdownManager({
@@ -5585,12 +5601,6 @@ const shutdownManager = createShutdownManager({
 shutdownManager.register('event-catalog', async () => {
     if (typeof server._eventCatalogShutdown === 'function') {
         await server._eventCatalogShutdown();
-    }
-});
-
-shutdownManager.register('node-manager', async () => {
-    if (server.nodeManager) {
-        await server.nodeManager.shutdown();
     }
 });
 
@@ -5611,6 +5621,14 @@ shutdownManager.register('redis-publisher', async () => {
         } catch (err: any) {
             if (err?.name !== 'ClientClosedError') throw err;
         }
+    }
+});
+
+// Hooks run last-registered-first, so this runs before the Redis clients
+// close: the node's own cleanup needs the publisher.
+shutdownManager.register('node-manager', async () => {
+    if (server.nodeManager) {
+        await server.nodeManager.shutdown();
     }
 });
 

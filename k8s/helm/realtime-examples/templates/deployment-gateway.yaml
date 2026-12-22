@@ -38,4 +38,6 @@ templates/_helpers.tpl initDynamodbContainer/Volume.
   "initContainers" $initCs
   "extraEnv" .Values.gateway.extraEnv
   "extraPorts" .Values.gateway.extraPorts
+  "terminationGracePeriodSeconds" .Values.gateway.terminationGracePeriodSeconds
+  "preStopSleepSeconds" .Values.gateway.preStopSleepSeconds
 ) }}

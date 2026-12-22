@@ -68,10 +68,12 @@ const BOUND_CHANNEL_PREFIXES = ['room:', 'chat:dm:', 'chat:dmg:'];
  * binds a channel to the tenant of the first org-carrying user it admits and
  * refuses every other tenant afterwards.
  *
- * Per replica and in memory (bounded, oldest evicted): it closes the
- * cross-tenant path on the replica that holds the channel's subscribers, not
- * across a restart or between replicas. The durable fix is a tenant column on
- * rooms (social-api) and tenant-qualified DM names (realtime-modules).
+ * This map is the synchronous view (bounded, oldest evicted). With Redis the
+ * shared store decides and is copied in here before the check
+ * (channel-tenant-store.ts), so replicas and restarts agree; without Redis the
+ * map is all there is. Who owns a room nobody has used yet is still first
+ * come: a tenant column on rooms (social-api) and tenant-qualified DM names
+ * (realtime-modules) would settle that.
  */
 const CHANNEL_TENANT_BINDINGS_MAX = 50_000;
 const channelTenantBindings = new Map<string, string>();
@@ -86,6 +88,21 @@ function bindChannelTenant(channelId: string, org: string): void {
     if (channelTenantBindings.size > CHANNEL_TENANT_BINDINGS_MAX) {
         const oldest = channelTenantBindings.keys().next().value;
         if (oldest !== undefined) channelTenantBindings.delete(oldest);
+    }
+}
+
+/** Take over the tenant the shared store names; it outranks a local first use. */
+function adoptChannelTenant(channelId: string, org: string): void {
+    channelTenantBindings.delete(channelId);
+    bindChannelTenant(channelId, org);
+}
+
+/** Whether the gate would admit this user, without binding the channel. */
+function wouldAdmitToChannel(userContext: UserContext, channelId: string): boolean {
+    try {
+        return checkChannelPermissionUnbound(userContext, channelId, null, null);
+    } catch {
+        return false;
     }
 }
 
@@ -310,5 +327,8 @@ export {
     checkChannelPermission,
     AuthzError,
     deriveChannelOrg,
+    isBoundChannel,
+    adoptChannelTenant,
+    wouldAdmitToChannel,
     resetChannelTenantBindings,
 };

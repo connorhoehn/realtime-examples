@@ -147,6 +147,23 @@ interface RateLimiterLike {
 interface IdempotencyCacheLike {
     get(key: string): { status: number; body: string } | null | Promise<{ status: number; body: string } | null>;
     set(key: string, status: number, body: string): void | Promise<void>;
+    /** True when the caller may do the work; false when another request is doing it. */
+    reserve?(key: string): boolean | Promise<boolean>;
+    release?(key: string): void | Promise<void>;
+}
+
+/** How long a duplicate waits for the first request's answer. */
+const IDEMPOTENCY_WAIT_MS = 2_000;
+const IDEMPOTENCY_POLL_MS = 50;
+
+/** The first request's stored answer, or null if it did not finish in time. */
+async function awaitIdempotentAnswer(cache: IdempotencyCacheLike, key: string): Promise<{ status: number; body: string } | null> {
+    const deadline = Date.now() + IDEMPOTENCY_WAIT_MS;
+    for (;;) {
+        const cached = await cache.get(key);
+        if (cached || Date.now() >= deadline) return cached;
+        await new Promise((resolve) => setTimeout(resolve, IDEMPOTENCY_POLL_MS));
+    }
 }
 
 interface ApiRoutesDeps {
@@ -584,11 +601,11 @@ export async function handleChannelPublish(
                 }
 
                 // Idempotency — check BEFORE doing real work. Keyed by
-                // (serviceId, idempotencyKey) so cross-service collisions
-                // are impossible. A cache hit replays the cached body
+                // (serviceId, channel, idempotencyKey): a service may send one
+                // event to several channels under one key. A cache hit replays the cached body
                 // verbatim with the cached status.
                 const idemKey = getIdempotencyKey(req);
-                const idemFullKey = idemKey ? `${serviceId}::${idemKey}` : null;
+                const idemFullKey = idemKey ? `${serviceId}::${encodeURIComponent(channel)}::${idemKey}` : null;
                 if (idemFullKey && deps.idempotency) {
                     const cached = await deps.idempotency.get(idemFullKey);
                     if (cached) {
@@ -644,9 +661,23 @@ export async function handleChannelPublish(
                     deps.logger.warn?.('[api-routes] channel-publish enumerate failed', { channel, error: err && err.message });
                 }
 
+                // Two copies of one request can both miss the cache above; only
+                // the one that reserves the key publishes.
+                if (idemFullKey && deps.idempotency?.reserve && !(await deps.idempotency.reserve(idemFullKey))) {
+                    const answer = await awaitIdempotentAnswer(deps.idempotency, idemFullKey);
+                    if (answer) {
+                        res.writeHead(answer.status, JSON_HEADERS);
+                        res.end(answer.body);
+                    } else {
+                        writeError(res, 409, 'IDEMPOTENCY_IN_PROGRESS', 'a request with this Idempotency-Key is still in progress');
+                    }
+                    return;
+                }
+
                 try {
                     await Promise.resolve(deps.messageRouter.sendToChannel(channel, parsed.payload));
                 } catch (err: any) {
+                    if (idemFullKey) await deps.idempotency?.release?.(idemFullKey);
                     deps.logger.error?.('[api-routes] channel-publish send failed', { channel, error: err && err.message });
                     writeError(res, 500, 'INTERNAL_ERROR', 'failed to publish to channel');
                     return;

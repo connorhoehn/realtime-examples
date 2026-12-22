@@ -808,6 +808,13 @@ class PresenceService extends LibraryPresenceService {
         }
     }
 
+    /** The client resumed on another node: forget it here, tell nobody. */
+    onClientMovedAway(clientId: string): void {
+        (this as any).disconnectEviction.cancel(clientId);
+        this.clientPresence.delete(clientId);
+        this.removeClientFromAllChannels(clientId);
+    }
+
     async onClientDisconnect(clientId: string): Promise<void> {
         recordPresenceAction('disconnect');
         // The library schedules its own disconnect-delay timer that clears
@@ -857,8 +864,13 @@ class PresenceService extends LibraryPresenceService {
         self.disconnectEviction.schedule(clientId, () => {
             this.clientPresence.delete(clientId);
             this.removeClientFromAllChannels(clientId);
-            // Fire-and-forget shadow-release.  Helper never throws.
-            Promise.resolve(this._shadowReleasePresence(clientId)).catch(() => {});
+            // Fire-and-forget shadow-release.  Helper never throws. Skipped
+            // when the client resumed on another node during the delay: the
+            // entry is that node's now.
+            void (async () => {
+                if (await (this.messageRouter as any).isClientHeldElsewhere?.(clientId) === true) return;
+                await this._shadowReleasePresence(clientId);
+            })().catch(() => {});
         });
 
         this.logger.debug(`Client ${clientId} disconnected from presence service`);

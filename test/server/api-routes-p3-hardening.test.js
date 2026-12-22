@@ -420,7 +420,7 @@ describe('Idempotency-Key cache — channel-publish', () => {
         await p;
         await drainReq();
 
-        expect(idempotency.get).toHaveBeenCalledWith('anonymous::key-123');
+        expect(idempotency.get).toHaveBeenCalledWith('anonymous::room-1::key-123');
     });
 
     test('cache MISS → does real work, sendToChannel IS called', async () => {
@@ -464,7 +464,7 @@ describe('Idempotency-Key cache — channel-publish', () => {
         // set must be called with (fullKey, status, body)
         expect(idempotency.set).toHaveBeenCalledTimes(1);
         const [fullKey, status] = idempotency.set.mock.calls[0];
-        expect(fullKey).toBe('anonymous::key-abc');
+        expect(fullKey).toBe('anonymous::room-1::key-abc');
         expect(status).toBe(200);
     });
 
@@ -487,7 +487,7 @@ describe('Idempotency-Key cache — channel-publish', () => {
         await p;
         await drainReq();
 
-        expect(idempotency.set.mock.calls[0][0]).toBe('orchestrator::req-xyz');
+        expect(idempotency.set.mock.calls[0][0]).toBe('orchestrator::room-1::req-xyz');
     });
 
     test('no Idempotency-Key header → idempotency.get NOT called', async () => {

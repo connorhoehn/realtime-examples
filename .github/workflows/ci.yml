@@ -35,7 +35,7 @@ jobs:
         run: npm test
       - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
         with:
-          version: '3.14.x'
+          version: 'v3.14.4'
       - name: Helm chart render test
         run: bash k8s/helm/render-test.sh
 
@@ -46,41 +46,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: '20' }
-      # `distributed-core` is a private sibling repo pinned via git URL.
-      # npm normalizes the lockfile's `resolved` field to git+ssh which CI
-      # can't fetch (no SSH key). Two-pronged fix:
-      #   1. Rewrite ssh://git@github.com/ → https://x-access-token:${TOKEN}@github.com/
-      #   2. Provide TOKEN via the DC_REPO_TOKEN secret (a PAT with read
-      #      access to connorhoehn/distributed-core). Falls back to
-      #      GITHUB_TOKEN, which works only if the workflow has been granted
-      #      cross-repo read at the org level.
-      - name: Configure git for private DC dep
-        env:
-          DC_TOKEN: ${{ secrets.DC_REPO_TOKEN || secrets.GITHUB_TOKEN }}
-        run: |
-          if [ -z "$DC_TOKEN" ]; then
-            echo "::error::Neither DC_REPO_TOKEN nor GITHUB_TOKEN is available — cannot fetch private distributed-core dep"
-            exit 1
-          fi
-          # Multiple insteadOf rewrites because npm's hosted-git-info
-          # normalizes GitHub URLs to several forms and uses ssh:// for
-          # ls-remote even when the spec is git+https://. `--add` is
-          # essential — without it each call overwrites the previous one
-          # and only the last rule survives.
-          REWRITE="https://x-access-token:${DC_TOKEN}@github.com/"
-          git config --global --add url."${REWRITE}".insteadOf "ssh://git@github.com/"
-          git config --global --add url."${REWRITE}".insteadOf "git@github.com:"
-          git config --global --add url."${REWRITE}".insteadOf "https://github.com/"
-          git config --global --add url."${REWRITE}".insteadOf "git://github.com/"
-          # Sanity-check all 4 rules survived the --add calls.
-          rule_count=$(git config --global --get-all url."${REWRITE}".insteadOf | wc -l | tr -d ' ')
-          [ "$rule_count" -eq 4 ] || (echo "::error::expected 4 git rewrite rules, got $rule_count"; exit 1)
-          # Verify the token can actually read distributed-core BEFORE npm ci
-          # so we get a clear error instead of 20 lines of npm debug output.
-          if ! git ls-remote "${REWRITE}connorhoehn/distributed-core.git" HEAD >/dev/null 2>&1; then
-            echo "::error::Token rejected by connorhoehn/distributed-core. Set DC_REPO_TOKEN repo secret to a PAT with read access. See .planning/handoff/CI-SETUP.md"
-            exit 1
-          fi
+      # The github: dependencies are public, so npm ci needs no token. The two
+      # lvs packages are `file:` links to a sibling checkout (plain JS, no build).
+      - name: Check out the lvs packages next to this repository
+        run: git clone --depth 1 https://github.com/connorhoehn/live-video-streaming.git "$GITHUB_WORKSPACE/../live-video-streaming"
       # `tsc --noEmit` checked nothing: frontend/tsconfig.json is solution-style
       # (files: [], references), so only `tsc -b` builds a real program.
       - run: cd frontend && npm ci && npm run typecheck
@@ -88,7 +57,7 @@ jobs:
       # (baselined offenders in frontend/eslint.ui-baseline.mjs warn; new files error).
       - run: cd frontend && npm run lint
       # platform-api CI lives in the platform-api repo now
-      - run: npm ci && node --check src/server.js # syntax check
+      - run: npm ci && npx tsc -p tsconfig.server.json --noEmit
       - run: npm run check:types-sync
 
   docker-build:
@@ -96,22 +65,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      # Verify the token can read distributed-core BEFORE the long platform-api
-      # docker build, so we fail in 1s with a clear message instead of 60s
-      # into a Dockerfile layer.
-      - name: Verify DC token
-        env:
-          DC_TOKEN: ${{ secrets.DC_REPO_TOKEN || secrets.GITHUB_TOKEN }}
-        run: |
-          if [ -z "$DC_TOKEN" ]; then
-            echo "::error::Neither DC_REPO_TOKEN nor GITHUB_TOKEN is available. See .planning/handoff/CI-SETUP.md"
-            exit 1
-          fi
-          if ! git ls-remote "https://x-access-token:${DC_TOKEN}@github.com/connorhoehn/distributed-core.git" HEAD >/dev/null 2>&1; then
-            echo "::error::Token rejected by connorhoehn/distributed-core. Set DC_REPO_TOKEN repo secret to a PAT with read access. See .planning/handoff/CI-SETUP.md"
-            exit 1
-          fi
-      # gateway image is built from src/package*.json (no private deps) —
+      # gateway image is built from src/package*.json (public github: deps) —
       # plain build is fine.
       - run: docker build -t gateway:test .
       # platform-api docker build lives in the platform-api repo now

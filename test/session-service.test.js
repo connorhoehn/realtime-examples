@@ -31,6 +31,45 @@ describe('SessionService', () => {
     sessionService = new SessionService(mockRedisClient, mockLogger, mockMessageRouter);
   });
 
+  describe('sliding expiry', () => {
+    const HOUR = 3_600_000;
+    let now;
+    let store;
+    beforeEach(() => {
+      let clock = 1_800_000_000_000;
+      now = jest.spyOn(Date, 'now').mockImplementation(() => clock);
+      now.advance = (ms) => { clock += ms; };
+      store = new Map();
+      mockRedisClient.get = async (k) => store.get(k) ?? null;
+      mockRedisClient.setEx = async (k, _ttl, v) => { store.set(k, v); };
+      mockRedisClient.set = async (k, v, o) => (o.XX && !store.has(k) ? null : (store.set(k, v), 'OK'));
+      mockRedisClient.del = async (k) => (store.delete(k) ? 1 : 0);
+    });
+    afterEach(() => now.mockRestore());
+
+    it.each([
+      ['a subscription change', (t) => sessionService.updateSubscriptions(t, ['chat:a'])],
+      ['a resume', (t) => sessionService.restoreSession(t)],
+    ])('%s moves the expiry on', async (_name, use) => {
+      const token = await sessionService.createSession('c1', { userId: 'u1' });
+      now.advance(23 * HOUR);
+      await use(token);
+      now.advance(2 * HOUR);
+      expect(await sessionService.restoreSession(token)).toMatchObject({ clientId: 'c1' });
+      now.advance(25 * HOUR);
+      expect(await sessionService.restoreSession(token)).toBeNull();
+    });
+
+    it('a write queued during an outage does not bring back a destroyed session', async () => {
+      mockMessageRouter.redisAvailable = false;
+      const token = await sessionService.createSession('c1', { userId: 'u1' });
+      mockMessageRouter.redisAvailable = true;
+      await sessionService.destroySession(token);
+      await sessionService._drainDegradedQueue();
+      expect(await sessionService.restoreSession(token)).toBeNull();
+    });
+  });
+
   describe('createSession', () => {
     it('should generate UUID token and store in Redis with 24hr TTL', async () => {
       const clientId = 'client-123';

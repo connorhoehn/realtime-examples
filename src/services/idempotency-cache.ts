@@ -4,7 +4,7 @@
 // `Idempotency-Key` header on POST /api/channels/:id/messages.
 //
 // Wire contract (server-to-server only):
-//   Same (serviceId, idempotencyKey) repeated within the TTL window
+//   Same (serviceId, channel, idempotencyKey) repeated within the TTL window
 //   replays the cached response verbatim — same status code + body —
 //   without re-dispatching to the message router. Different key, or
 //   the same key after the TTL elapses, treats the request as fresh.
@@ -22,8 +22,9 @@
 //     tests + predictable memory ceilings).
 //   - Body is stored verbatim as a string. Callers serialize the
 //     response once and pass it in — no JSON re-serialization on hit.
-//   - Key format: `${serviceId}::${idempotencyKey}` — composed by the
-//     caller so cross-service collisions are impossible.
+//   - Key format: `${serviceId}::${channel}::${idempotencyKey}` — composed
+//     by the caller so cross-service and cross-channel collisions are
+//     impossible.
 
 interface CachedResponse {
     /** HTTP status code to replay. */
@@ -45,6 +46,8 @@ export interface IdempotencyCacheOptions {
 
 const DEFAULT_MAX_ENTRIES = 1024;
 const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000; // 24h
+/** A reservation outlives a slow publish but not a crashed process for long. */
+const RESERVATION_TTL_MS = 30_000;
 
 // ---------------------------------------------------------------------------
 // In-memory implementation (process-local, single replica)
@@ -52,7 +55,7 @@ const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000; // 24h
 
 /**
  * Single-process LRU cache for idempotency-key dedup. Keys are composed
- * by the caller as `${serviceId}::${idempotencyKey}` so a key from
+ * by the caller as `${serviceId}::${channel}::${idempotencyKey}` so a key from
  * service A cannot satisfy a request from service B even if they pick
  * the same opaque value.
  *
@@ -62,6 +65,7 @@ const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000; // 24h
  */
 export class InMemoryIdempotencyCache {
     private readonly entries: Map<string, CachedResponse>;
+    private readonly reservations = new Map<string, number>();
     private readonly maxEntries: number;
     private readonly ttlMs: number;
     private readonly now: () => number;
@@ -99,6 +103,7 @@ export class InMemoryIdempotencyCache {
      * the original to the cache, which is fine to refresh.
      */
     set(key: string, status: number, body: string): void {
+        this.reservations.delete(key);
         if (this.entries.has(key)) this.entries.delete(key);
         this.entries.set(key, { status, body, insertedAt: this.now() });
         // Evict from the head until we're back under capacity. Map
@@ -111,6 +116,18 @@ export class InMemoryIdempotencyCache {
         }
     }
 
+    /** Claim `key` for the request about to do the work; false if it is claimed. */
+    reserve(key: string): boolean {
+        if (this.get(key) || (this.reservations.get(key) ?? 0) > this.now()) return false;
+        this.reservations.set(key, this.now() + RESERVATION_TTL_MS);
+        return true;
+    }
+
+    /** Give up a claim after a failure, so a retry can do the work. */
+    release(key: string): void {
+        this.reservations.delete(key);
+    }
+
     /** Current number of cached entries. Useful for tests + ops dashboards. */
     size(): number {
         return this.entries.size;
@@ -119,6 +136,7 @@ export class InMemoryIdempotencyCache {
     /** Drop every cached entry. Used by tests / graceful shutdown. */
     clear(): void {
         this.entries.clear();
+        this.reservations.clear();
     }
 }
 
@@ -129,7 +147,8 @@ export class InMemoryIdempotencyCache {
 /** Minimal Redis client interface the Redis cache requires. */
 export interface RedisClientLike {
     get(key: string): Promise<string | null>;
-    set(key: string, value: string, options: { PX: number }): Promise<unknown>;
+    set(key: string, value: string, options: { PX: number; NX?: true }): Promise<unknown>;
+    del?(key: string): Promise<unknown>;
 }
 
 /**
@@ -144,7 +163,7 @@ export interface RedisClientLike {
  * insertion-time tracking is needed.
  *
  * Key format: `idem::${key}` where `key` is already composed by the
- * caller as `${serviceId}::${idempotencyKey}`.
+ * caller as `${serviceId}::${channel}::${idempotencyKey}`.
  */
 export class RedisIdempotencyCache {
     private readonly redis: RedisClientLike;
@@ -173,6 +192,25 @@ export class RedisIdempotencyCache {
         } catch {
             // Fail open — Redis errors should never block the request.
             return null;
+        }
+    }
+
+    /** Claim `key` across all nodes; false if it is claimed. Fails open. */
+    async reserve(key: string): Promise<boolean> {
+        try {
+            const claimed = await this.redis.set(`${this.redisKey(key)}::pending`, '1', { PX: RESERVATION_TTL_MS, NX: true });
+            // An answer stored since the caller's first look wins.
+            return claimed !== null && (await this.get(key)) === null;
+        } catch {
+            return true;
+        }
+    }
+
+    async release(key: string): Promise<void> {
+        try {
+            await this.redis.del?.(`${this.redisKey(key)}::pending`);
+        } catch {
+            // The claim expires by itself.
         }
     }
 

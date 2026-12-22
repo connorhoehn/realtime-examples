@@ -3,8 +3,7 @@
 # =============================================================================
 # Identical cell internals to cell-a; the ONLY differences are the cellId and
 # the release/namespace it is deployed under. See values-cell-a.yaml for the
-# full 2-cell deploy commands + per-cell ECR image tag arg, and
-# .agent/CELL-ARCHITECTURE-DESIGN-2026-06-13.md for the cell model.
+# full 2-cell deploy commands + per-cell ECR image tag arg.
 #
 # Stack order:
 #   values.yaml -> values-eks-shape2.yaml -> values-cell-b.yaml

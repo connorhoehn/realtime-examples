@@ -49,10 +49,8 @@ const MessageRouter = require('../src/core/message-router');
 
 describe('boot-path wire-up: WSG_CLUSTER_SIZE → MessageRouter constructor → channelSequences INCR gate (audit #15)', () => {
     describe('src/server.ts — env read + pass-through', () => {
-        test('reads process.env.WSG_CLUSTER_SIZE at least once', () => {
-            // Catches an accidental drop of the env read (which would leave
-            // _routerClusterSize permanently at the default-1 path).
-            expect(SERVER_SRC).toMatch(/process\.env\.WSG_CLUSTER_SIZE\b/);
+        test('takes the size from resolveFleetSize(), which reads both size settings', () => {
+            expect(SERVER_SRC).toMatch(/_routerClusterSize\s*=\s*resolveFleetSize\(\)/);
         });
 
         test('preserves the audit #15 contract comment / rationale', () => {
@@ -62,26 +60,21 @@ describe('boot-path wire-up: WSG_CLUSTER_SIZE → MessageRouter constructor → 
             expect(SERVER_SRC).toMatch(/INCR\s+channel:seq:/);
         });
 
-        test('parses WSG_CLUSTER_SIZE through a finite/>=1/floor clamp with default 1', () => {
-            // Pin the exact clamp shape currently in server.ts:395-398:
-            //   const _clusterSizeRaw = Number(process.env.WSG_CLUSTER_SIZE);
-            //   const _routerClusterSize = Number.isFinite(_clusterSizeRaw) && _clusterSizeRaw >= 1
-            //       ? Math.floor(_clusterSizeRaw)
-            //       : 1;
-            // Catches:
-            //   - default flip 1 → 0 (would let the >=2 gate silently
-            //     disable on a NaN parse instead of staying on the safe
-            //     in-memory path),
-            //   - dropping isFinite() (NaN < 1 is false → undefined branch),
-            //   - dropping Math.floor() (would let a fractional env value
-            //     reach the constructor and break a strict equality
-            //     comparison later).
-            expect(SERVER_SRC).toMatch(
-                /Number\(\s*process\.env\.WSG_CLUSTER_SIZE\s*\)/
-            );
-            expect(SERVER_SRC).toMatch(
-                /Number\.isFinite\([\s\S]{0,80}?\)\s*&&\s*[\s\S]{0,80}?>=\s*1[\s\S]{0,200}?Math\.floor\([\s\S]{0,80}?\)\s*:\s*1\b/
-            );
+        test.each([
+            [undefined, undefined, 1], ['1', undefined, 1], ['1', '3', 3], ['3', undefined, 3],
+            ['junk', 'junk', 1], ['0', '0', 1], ['2.7', undefined, 2],
+        ])('WSG_CLUSTER_SIZE=%s WSG_EXPECTED_CLUSTER_SIZE=%s -> %s', (size, expected, fleet) => {
+            const { resolveFleetSize } = require('../src/cluster/cluster-bootstrap');
+            const saved = { ...process.env };
+            try {
+                delete process.env.WSG_CLUSTER_SIZE;
+                delete process.env.WSG_EXPECTED_CLUSTER_SIZE;
+                if (size !== undefined) process.env.WSG_CLUSTER_SIZE = size;
+                if (expected !== undefined) process.env.WSG_EXPECTED_CLUSTER_SIZE = expected;
+                expect(resolveFleetSize()).toBe(fleet);
+            } finally {
+                process.env = saved;
+            }
         });
 
         test('new MessageRouter(...) receives a { clusterSize: ... } option bag', () => {
@@ -100,7 +93,7 @@ describe('boot-path wire-up: WSG_CLUSTER_SIZE → MessageRouter constructor → 
             // constructor — the constructor would then receive `undefined`
             // and silently revert to the default-1 in-memory path even at
             // intended N>=2.
-            const envIdx    = SERVER_SRC.indexOf('process.env.WSG_CLUSTER_SIZE');
+            const envIdx    = SERVER_SRC.indexOf('_routerClusterSize = resolveFleetSize()');
             const ctorIdx   = SERVER_SRC.indexOf('new MessageRouter(');
             expect(envIdx).toBeGreaterThan(0);
             expect(ctorIdx).toBeGreaterThan(0);
@@ -126,14 +119,14 @@ describe('boot-path wire-up: WSG_CLUSTER_SIZE → MessageRouter constructor → 
             );
         });
 
-        test('isSeqRedisBacked() requires this._clusterSize >= 2 (cluster-mode threshold)', () => {
+        test('isSeqRedisBacked() requires a fleet size >= 2 (cluster-mode threshold)', () => {
             // Pins the N>=2 gate. Drift to >=1 would burn Redis on every
             // single-node deploy; drift to >=3 would skip Redis at N=2 and
             // let two replicas race their in-memory counters.
             const idx = MESSAGE_ROUTER_SRC.indexOf('isSeqRedisBacked(');
             expect(idx).toBeGreaterThan(0);
             const block = MESSAGE_ROUTER_SRC.slice(idx, idx + 800);
-            expect(block).toMatch(/this\._clusterSize\s*>=\s*2\b/);
+            expect(block).toMatch(/this\._fleetSize\(\)\s*>=\s*2\b/);
         });
 
         test('REDIS_SEQ_KEY_PREFIX is the canonical "channel:seq:" string (cluster-wide key contract)', () => {

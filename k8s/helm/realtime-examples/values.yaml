@@ -3,6 +3,11 @@
 # Namespace: realtime-examples (set via Tiltfile k8s_namespace directive)
 
 gateway:
+  # Shutdown timing. The sleep lets the Service drop the pod before SIGTERM
+  # (0 omits it); the grace period must cover the sleep plus the server's own
+  # 30 s shutdown budget.
+  preStopSleepSeconds: 10
+  terminationGracePeriodSeconds: 45
   replicaCount: 1
   image:
     repository: realtime-examples
@@ -299,7 +304,7 @@ dynamodb:
       memory: 2Gi
 
 # ── Cell architecture (Phase 1 — bulkhead stamping) ──────────────────
-# See .agent/CELL-ARCHITECTURE-DESIGN-2026-06-13.md. A "cell" is one full
+# A "cell" is one full
 # shape-2 deployment (this chart) owning a shard of orgs, with its OWN
 # release-scoped redis + dynamodb (the bulkhead — cells share nothing).
 #

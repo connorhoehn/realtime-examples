@@ -1,4 +1,5 @@
 // src/middleware/reconnection-handler.ts
+import { isTenantBoundChannel, preauthorizeTenantChannels } from './channel-tenant-store';
 import * as url from 'url';
 import * as crypto from 'crypto';
 import * as promMetrics from '../observability/metrics';
@@ -297,6 +298,11 @@ async function restoreSubscriptions(
             // NFR #142: a run channel's decision is asynchronous (owner from
             // the shared run map, a document reader from the platform); make
             // it first so the synchronous check below sees it.
+            if (isTenantBoundChannel(channel)) {
+                let ctx: any = null;
+                try { ctx = messageRouter.getClientData?.(clientId)?.userContext ?? null; } catch { ctx = null; }
+                await preauthorizeTenantChannels(ctx, [channel]);
+            }
             if (channel.startsWith('pipeline:run:')) {
                 let ctx: any = null;
                 try { ctx = messageRouter.getClientData?.(clientId)?.userContext ?? null; } catch { ctx = null; }

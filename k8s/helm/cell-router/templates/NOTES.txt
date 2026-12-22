@@ -17,7 +17,7 @@ PHASE-1 DEPLOY SEQUENCE (2 cells + static router)
 A "cell" is one full shape-2 gateway release (its own redis + dynamodb). The
 router resolves orgId -> owning cell and hands back that cell's wsUrl; the
 client then connects its WebSocket DIRECTLY to the cell (the router is off the
-data path). See .agent/CELL-ARCHITECTURE-DESIGN-2026-06-13.md.
+data path).
 
 0) Build + push the router image (see cell-router/Dockerfile for full notes):
      docker buildx build --platform linux/amd64 --ssh default \

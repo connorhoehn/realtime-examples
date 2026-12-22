@@ -4,7 +4,7 @@ description: >-
   Stateless cell router (cell-architecture Phase 1). Resolves a shard key
   (orgId/userId) to its owning cell via a static consistent-hash registry, so
   each org connects directly to exactly one cell. The bulkhead front layer for
-  the 2-cell experiment — see .agent/CELL-ARCHITECTURE-DESIGN-2026-06-13.md.
+  the 2-cell experiment.
 type: application
 version: 0.1.0
 appVersion: "0.1.0"

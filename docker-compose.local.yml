@@ -6,7 +6,7 @@
 #   docker compose -f docker-compose.local.yml up --build
 #
 # Known remaining gaps: application table initialization and durable backing-store
-# configuration. See docs/runbooks/container-deployment-audit-2026-09-20.md.
+# configuration.
 #
 # Host port map:
 #   6379  → redis
@@ -227,7 +227,7 @@ services:
       - REDIS_URL=redis://redis:6379
       - NODE_ENV=development
       - LOG_LEVEL=debug
-      - ENABLED_SERVICES=chat,presence,cursor,reaction,crdt
+      - ENABLED_SERVICES=chat,presence,cursor,reaction,crdt,subscribe
       - PORT=8080
       # Auth
       - COGNITO_REGION=us-east-1

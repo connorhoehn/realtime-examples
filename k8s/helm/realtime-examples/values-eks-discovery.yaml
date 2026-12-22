@@ -3,8 +3,8 @@
 # (pub/sub fanout, call/room state stores, channel sequences, rate-limit Lua,
 # session store). This is the shipped multi-replica mode — never before run
 # on a real (non-Colima) cluster. Shape 2 (true tcp gossip cluster) needs
-# deployment-template env wiring (POD_IP fieldRef + WSG_CLUSTER_*) — see
-# .agent/EKS-DISCOVERY-2026-06-11.md.
+# deployment-template env wiring (POD_IP fieldRef + WSG_CLUSTER_*): see
+# values-eks-shape2.yaml.
 #
 # Usage:
 #   helm upgrade --install wsg-discovery k8s/helm/realtime-examples \

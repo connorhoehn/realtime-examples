@@ -139,6 +139,12 @@ function resolveExpectedClusterSize(opts: any = {}): number {
     return resolveSize(opts);
 }
 
+// Gateway processes the configuration says share one Redis: the larger of the
+// expected fleet and the in-process node count (which is 1 on each fleet pod).
+function resolveFleetSize(): number {
+    return Math.max(resolveExpectedClusterSize(), resolveSize());
+}
+
 function resolveSize(opts: any = {}): number {
     const v = opts.size != null ? opts.size : process.env.WSG_CLUSTER_SIZE;
     const n = v != null ? Number(v) : NaN;
@@ -817,4 +823,4 @@ const _internal = {
     resolveMetricsRegistry,
 };
 
-export { bootstrapGatewayCluster, isOwnershipRoutingEnabled, _internal };
+export { bootstrapGatewayCluster, isOwnershipRoutingEnabled, resolveFleetSize, _internal };

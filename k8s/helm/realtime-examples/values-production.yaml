@@ -61,7 +61,7 @@ gateway:
   env:
     NODE_ENV: production
     LOG_LEVEL: info
-    ENABLED_SERVICES: chat,presence,cursor,reaction,crdt,social
+    ENABLED_SERVICES: chat,presence,cursor,reaction,crdt,subscribe,social
     # Section 9 decision 10 (2026-11-07): what a real deploy must supply ships
     # as REPLACE_ME, and the gateway refuses to start while any env value
     # still contains it, naming the variable. Fill these in here or with

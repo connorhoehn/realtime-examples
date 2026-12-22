@@ -105,6 +105,7 @@ const CHANNEL_SEQUENCES_SWEEP_INTERVAL_MS = 60 * 1000; // sweep every 60s
 // write-through cache (which the periodic sweeper handles separately).
 const REDIS_SEQ_INCR_TIMEOUT_MS = 50;
 const REDIS_SEQ_TTL_SECONDS = 60 * 60; // 1h
+const REDIS_SEQ_DEGRADED_RETRY_MS = 30_000;
 const REDIS_SEQ_KEY_PREFIX = 'channel:seq:';
 // NFR #110: when a node finds the Redis counter at or below its own
 // high-water mark (the key was lost), the heal must be ONE atomic step
@@ -247,6 +248,7 @@ class MessageRouter {
   // any reason — subsequent calls skip the Redis attempt and use the
   // in-memory counter. Reset on the publisher's `ready` event.
   _seqRedisDegraded: boolean;
+  _seqRedisRetryAt: number;
   // Wave 8 Phase 1: was `ReturnType<typeof setInterval> | null`; swapped to DC's
   // PeriodicSweep primitive which provides overlap protection + unref + try/catch
   // internally. The field name + null sentinel are preserved so existing tests
@@ -377,7 +379,7 @@ class MessageRouter {
     // per-node (effectively 60×N across N nodes) instead of cluster-wide.
     this.rateLimiter = new RateLimiter(logger, {
       redisClient: redisPublisher,
-      clusterSize: this._clusterSize,
+      clusterSize: () => this._fleetSize(),
     });
     this.localClients = new Map(); // clientId -> WebSocket connection
     this._maxChannelsPerClient = resolveMaxChannelsPerClient(options.maxChannelsPerClient);
@@ -392,6 +394,7 @@ class MessageRouter {
     this._channelSequencesSweepIntervalMs = CHANNEL_SEQUENCES_SWEEP_INTERVAL_MS;
     this._channelSequencesSweepTimer = null;
     this._seqRedisDegraded = false;
+    this._seqRedisRetryAt = 0;
 
     // Redis health tracking
     this.redisAvailable = true; // Assume Redis is available initially
@@ -720,6 +723,21 @@ class MessageRouter {
     return true;
   }
 
+  /** Whether another node holds this clientId now (it resumed there). */
+  async isClientHeldElsewhere(clientId: string): Promise<boolean> {
+    if (typeof this.nodeManager.isClientHeldElsewhere !== 'function') return false;
+    return (await this.nodeManager.isClientHeldElsewhere(clientId)) === true;
+  }
+
+  /**
+   * Mark a client this node still tracks as resumed on another node, so that
+   * dropping its channels here leaves its shared channel set and session alone.
+   */
+  markClientMovedAway(clientId: string): void {
+    const client = this.localClients.get(clientId);
+    if (client) client.movedAway = true;
+  }
+
   /**
    * Unregister a local WebSocket connection
    */
@@ -744,6 +762,11 @@ class MessageRouter {
         this.logger.info('Unregister skipped — clientId taken over by a newer socket', { clientId });
         return;
       }
+      // The clientId may have resumed on another node while this one still
+      // held the old socket. Then only this node's own state goes: the shared
+      // records, the session and the peers' mirrors belong to the new holder.
+      if (!client.movedAway && await this.isClientHeldElsewhere(clientId)) client.movedAway = true;
+
       // Collect channels before deletion to ensure cleanup
       const channels = Array.from(client.channels) as string[];
 
@@ -800,8 +823,11 @@ class MessageRouter {
       this.localClients.delete(clientId);
       this.rateLimiter.removeClient(clientId);
 
+      let movedAway = client.movedAway === true;
       try {
-        await this.nodeManager.unregisterClient(clientId);
+        // The guarded delete has the last word: false means another node took
+        // the client after the check above.
+        if (await this.nodeManager.unregisterClient(clientId) === false) movedAway = true;
       } catch (error: any) {
         this.logger.warn('Failed to unregister client from node manager', { clientId, errorMessage: error && error.message });
       }
@@ -824,8 +850,8 @@ class MessageRouter {
       // Lane 2: drop the local mirror entry + publish removal to peers.
       // Always attempted (even when userId is missing, the local cache
       // may still hold a stale entry from a previous register attempt).
-      this._userIdMirror.delete(clientId);
-      if (typeof userId === 'string' && userId.length > 0) {
+      if (!movedAway) this._userIdMirror.delete(clientId);
+      if (!movedAway && typeof userId === 'string' && userId.length > 0) {
         void this._publishUserClientChange('remove', clientId, userId);
       }
 
@@ -939,7 +965,11 @@ class MessageRouter {
     const client = this.localClients.get(clientId);
     if (client) {
       client.channels.delete(channel);
-      await this.nodeManager.unsubscribeClientFromChannel(clientId, channel);
+      if (client.movedAway) {
+        await this.nodeManager.unsubscribeClientFromChannel(clientId, channel, { keepClientRecord: true });
+      } else {
+        await this.nodeManager.unsubscribeClientFromChannel(clientId, channel);
+      }
 
       // Check if we still need to listen to this channel
       const stillNeeded = Array.from(this.localClients.values())
@@ -955,7 +985,7 @@ class MessageRouter {
       }
 
       // Update session subscriptions if session service is available
-      await this.updateSessionSubscriptions(clientId);
+      if (!client.movedAway) await this.updateSessionSubscriptions(clientId);
 
       this.logger.debug('Client unsubscribed from channel', { clientId, channel });
     }
@@ -1027,20 +1057,32 @@ class MessageRouter {
   }
 
   /**
+   * How many gateway processes share this Redis: the configured size or the
+   * peers seen alive through their heartbeats, whichever is larger. The
+   * in-process node count (WSG_CLUSTER_SIZE) is 1 on every pod of a fleet, so
+   * it cannot answer this alone.
+   */
+  private _fleetSize(): number {
+    const seen = typeof this.nodeManager?.liveNodeCount === 'function' ? Number(this.nodeManager.liveNodeCount()) : 1;
+    return Math.max(this._clusterSize, Number.isFinite(seen) ? seen : 1);
+  }
+
+  /**
    * Whether the cluster-wide Redis INCR path is currently active.
    *
    * Requires:
-   *  - clusterSize >= 2 (N=1 stays on the in-memory fast path),
+   *  - fleet size >= 2 (N=1 stays on the in-memory fast path),
    *  - a redisPublisher with INCR + EXPIRE support,
    *  - Redis currently healthy (per setupRedisHealthMonitoring), and
-   *  - the sticky degrade flag NOT set (transient INCR failures pin
-   *    the limiter to in-memory until the next `ready` event).
+   *  - the degrade flag NOT set (a failed INCR falls back to in-memory for
+   *    REDIS_SEQ_DEGRADED_RETRY_MS or until the next `ready` event).
    *
    * Exposed for tests and operator dashboards (mirror of
    * RateLimiter.isRedisBacked() from PR-W2.5).
    */
   isSeqRedisBacked(): boolean {
-    return this._clusterSize >= 2
+    if (this._seqRedisDegraded && Date.now() >= this._seqRedisRetryAt) this._seqRedisDegraded = false;
+    return this._fleetSize() >= 2
         && this.redisPublisher != null
         && this.redisAvailable === true
         && this._seqRedisDegraded === false
@@ -1061,8 +1103,8 @@ class MessageRouter {
    *    sweeper can still evict idle send-only entries on this node),
    *    and a 1h EXPIRE is set on the key so quiet channels eventually
    *    evict cluster-wide too.
-   *  - On any Redis error / timeout: sets _seqRedisDegraded (sticky for
-   *    the process until the next `ready` event), warn-logs once, and
+   *  - On any Redis error / timeout: sets _seqRedisDegraded (cleared by the
+   *    next `ready` event or after a short wait), warn-logs, and
    *    falls back to the in-memory getNextSequence.
    *
    * Always stamps channelSequenceLastTouch so the per-node sweeper
@@ -1146,8 +1188,11 @@ class MessageRouter {
       this.channelSequenceLastTouch.set(channel, Date.now());
       return value;
     } catch (err: any) {
-      // Spike or transient error — pin to in-memory for this process.
+      // Spike or transient error — use the in-memory counter for a while.
+      // A single slow command brings no `ready` event, so this also ends on
+      // its own (isSeqRedisBacked).
       this._seqRedisDegraded = true;
+      this._seqRedisRetryAt = Date.now() + REDIS_SEQ_DEGRADED_RETRY_MS;
       this.logger.warn && this.logger.warn(
         'channelSequences Redis INCR failed, falling back to in-memory',
         { channel, error: err && err.message },
@@ -1694,7 +1739,12 @@ class MessageRouter {
 
         try {
           // Get nodes that have clients subscribed to this channel
-          const targetNodes = await this.nodeManager.getNodesForChannel(channel);
+          let targetNodes = await this.nodeManager.getNodesForChannel(channel);
+          // This node's own frame comes back over Redis and is delivered only
+          // if the list names it, whatever the cached set says.
+          if (!targetNodes.includes(this.nodeManager.nodeId) && this._hasLocalSubscriber(channel)) {
+            targetNodes = [...targetNodes, this.nodeManager.nodeId];
+          }
 
           if (targetNodes.length === 0) {
             this.logger.debug('No nodes found for channel', { channel });
@@ -2803,6 +2853,10 @@ class MessageRouter {
     }
   }
 
+  private _hasLocalSubscriber(channel: string): boolean {
+    return (this.nodeManager.getClientsForChannel?.(channel)?.size ?? 0) > 0;
+  }
+
   /**
    * Handle channel messages from other nodes
    */
@@ -2814,8 +2868,13 @@ class MessageRouter {
     }
     const data = result.value;
 
-    // Only process if this node is in the target nodes list
-    if (!data.targetNodes || !data.targetNodes.includes(this.nodeManager.nodeId)) {
+    // The publisher's target list comes from a cache another node's subscribe
+    // cannot invalidate, so for a peer's frame the local subscribers decide.
+    // For this node's own frame the list does: a handoff flush leaves this
+    // node out because its subscribers were already served.
+    if (!data.targetNodes) return;
+    if (!data.targetNodes.includes(this.nodeManager.nodeId)
+        && (data.fromNode === this.nodeManager.nodeId || !this._hasLocalSubscriber(data.channel))) {
       return;
     }
 
